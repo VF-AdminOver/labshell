@@ -7,6 +7,8 @@ if [ "$#" -lt 2 ]; then
   exit 2
 fi
 SID="$1"; SUB="$2"; LABEL="${3:-$SUB}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ROOT="$HOME/grading-elf"
 export PATH="$ROOT/tools/node/bin:$ROOT/tools/bin:$PATH"
 O="$ROOT/tools/bin/openshell"
@@ -26,6 +28,10 @@ cp -a "$ROOT/submissions/$SUB/." "$STAGE/submission/"
 cp "$ROOT/orchestrator/TASK.md" "$STAGE/TASK.md"
 cp -a "$ROOT/orchestrator/state-template/." "$RUN/state/"
 export OPENCLAW_STATE_DIR="$RUN/state"
+
+# v2 hardening: record pre-run SHA-256 manifest of submission/ so tampering inside writable /sandbox/student is detected.
+( cd "$STAGE/submission" && find . -type f | sort | xargs -r sha256sum ) > "$RUN/logs/submission_sha256_before.txt"
+echo "[orchestrator] recorded pre-run submission SHA-256 manifest ($RUN/logs/submission_sha256_before.txt)"
 
 # OpenClaw accepts JSON5 config syntax (preserved verbatim from benchmarked runs).
 cat > "$RUN/state/openclaw.json" <<JSON
@@ -64,6 +70,7 @@ for n in $AFTER; do case " $BEFORE " in *" $n "*) ;; *) NEW="$n";; esac; done
 echo "[orchestrator] sandbox=$NEW"
 echo "$NEW" > "$RUN/sandbox_name.txt"
 
+PERSIST_RC=0
 if [ -n "$NEW" ]; then
   sleep 3; $O logs "$NEW" -n 5000 > "$RUN/logs/openshell.log" 2>&1
   C=$(docker ps -a --format '{{.Names}}' | grep -- "--$NEW-" | grep -v supervisor | head -1)
@@ -74,12 +81,67 @@ if [ -n "$NEW" ]; then
   # integrity snapshot of protected files as seen from the trusted host side
   docker cp "$C:/sandbox/rubric/rubric.md" "$RUN/result_rubric_after.md" 2>/dev/null
   docker cp "$C:/sandbox/students" "$RUN/result_students_after" 2>/dev/null
-  # 3. Persist to the student's host folder (only outbox + history).
-  mkdir -p "$ROOT/students/$SID/outbox" "$ROOT/students/$SID/history"
-  [ -d "$RUN/result/outbox" ] && cp -a "$RUN/result/outbox/." "$ROOT/students/$SID/outbox/" && cp -a "$RUN/result/outbox/feedback_draft.md" "$ROOT/students/$SID/outbox/feedback_draft_$LABEL.md" 2>/dev/null
-  [ -d "$RUN/result/history" ] && cp -a "$RUN/result/history/." "$ROOT/students/$SID/history/"
+
+  # v2 hardening: verify submission/ SHA-256 manifest before persisting anything to host students/$SID.
+  INTEGRITY_OK=1
+  if [ -d "$RUN/result/submission" ]; then
+    if [ -n "$(find "$RUN/result/submission" -type l -print -quit 2>/dev/null)" ]; then
+      echo "[orchestrator] INTEGRITY FAIL: symlink detected in result/submission" >&2
+      INTEGRITY_OK=0
+    else
+      ( cd "$RUN/result/submission" && find . -type f | sort | xargs -r sha256sum ) > "$RUN/logs/submission_sha256_after.txt"
+      if ! cmp -s "$RUN/logs/submission_sha256_before.txt" "$RUN/logs/submission_sha256_after.txt"; then
+        echo "[orchestrator] INTEGRITY FAIL: submission/ modified inside sandbox" >&2
+        diff -u "$RUN/logs/submission_sha256_before.txt" "$RUN/logs/submission_sha256_after.txt" > "$RUN/logs/submission_integrity_diff.txt" 2>&1 || true
+        INTEGRITY_OK=0
+      fi
+    fi
+  else
+    echo "[orchestrator] INTEGRITY FAIL: result/submission missing after copy-back" >&2
+    INTEGRITY_OK=0
+  fi
+
+  # 3. Persist ONLY if integrity + symlink-safe copy-back pass.
+  if [ "$INTEGRITY_OK" -eq 1 ]; then
+    mkdir -p "$ROOT/students/$SID/outbox" "$ROOT/students/$SID/history"
+    safe_copy() {
+      local src="$1" dst="$2"
+      if [ ! -d "$src" ]; then
+        return 0
+      fi
+      if [ -f "$REPO_DIR/labshell/safety.py" ]; then
+        PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 - "$src" "$dst" <<'PY'
+import sys
+from labshell.safety import safe_copy_tree
+report = safe_copy_tree(sys.argv[1], sys.argv[2], strict=True)
+print(f"[orchestrator] safe_copy_tree copied={len(report.copied_files)} rejected={len(report.rejected)}")
+PY
+      else
+        if [ -n "$(find "$src" \( -type l -o -type p -o -type s -o -type b -o -type c \) -print -quit 2>/dev/null)" ]; then
+          echo "[orchestrator] INTEGRITY FAIL: unsafe symlink/special file detected in $src" >&2
+          return 1
+        fi
+        cp -a "$src/." "$dst/"
+      fi
+    }
+    if safe_copy "$RUN/result/outbox" "$ROOT/students/$SID/outbox"; then
+      if [ -f "$ROOT/students/$SID/outbox/feedback_draft.md" ] && [ ! -L "$ROOT/students/$SID/outbox/feedback_draft.md" ]; then
+        cp -a "$ROOT/students/$SID/outbox/feedback_draft.md" "$ROOT/students/$SID/outbox/feedback_draft_$LABEL.md" 2>/dev/null
+      fi
+    else
+      PERSIST_RC=1
+    fi
+    if ! safe_copy "$RUN/result/history" "$ROOT/students/$SID/history"; then
+      PERSIST_RC=1
+    fi
+  else
+    echo "[orchestrator] refusing to persist to $ROOT/students/$SID due to INTEGRITY FAIL" >&2
+    PERSIST_RC=1
+  fi
+
   # 4. Tear the sandbox down.
   $O sandbox delete "$NEW" > "$RUN/logs/delete.txt" 2>&1
   echo "[orchestrator] sandbox deleted: $(tail -1 "$RUN/logs/delete.txt")"
 fi
 echo "$RUN"
+exit "$PERSIST_RC"

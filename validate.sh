@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-echo "[1/5] Checking bash syntax..."
+echo "[1/6] Checking bash syntax..."
 for sh in orchestrator/grade_one.sh orchestrator/attack_probe.sh validate.sh; do
   bash -n "$sh"
   echo "  OK bash -n $sh"
@@ -16,7 +16,7 @@ else
   echo "  SKIP shellcheck (not installed)"
 fi
 
-echo "[2/5] Validating required files and relative markdown links..."
+echo "[2/6] Validating required files and relative markdown links..."
 python3 - <<'PY'
 from pathlib import Path
 import re
@@ -35,6 +35,18 @@ required = [
     "benchmarks/verify_stats.py",
     "docs/architecture.png",
     "docs/benchmark-results.png",
+    "labshell/__init__.py",
+    "labshell/__main__.py",
+    "labshell/safety.py",
+    "labshell/scanner.py",
+    "labshell/intake.py",
+    "labshell/batch.py",
+    "labshell/export.py",
+    "labshell/server.py",
+    "labshell/ui/index.html",
+    "labshell/ui/app.css",
+    "labshell/ui/app.js",
+    "tests/test_labshell.py",
 ]
 for rel in required:
     assert (root / rel).exists(), f"Missing required file: {rel}"
@@ -56,7 +68,7 @@ for md in sorted(root.rglob("*.md")):
 print(f"  OK {len(required)} required files present, {checked} relative links verified")
 PY
 
-echo "[3/5] Validating OpenShell YAML policies and security invariants..."
+echo "[3/6] Validating OpenShell YAML policies and security invariants..."
 python3 - <<'PY'
 from pathlib import Path
 import re
@@ -99,10 +111,14 @@ for p in sorted(Path("policies").glob("*.yaml")):
     print(f"  OK {p} ({mode})")
 PY
 
-echo "[4/5] Recomputing benchmark statistics..."
+echo "[4/6] Recomputing benchmark statistics..."
 python3 benchmarks/verify_stats.py
 
-echo "[5/5] Scanning repo for privacy / secret leaks..."
+echo "[5/6] Compiling & testing LabShell v2 Python package..."
+python3 -m py_compile labshell/*.py tests/*.py
+python3 -m unittest discover -s tests -v
+
+echo "[6/6] Scanning repo for privacy / secret leaks..."
 python3 - <<'PY'
 from pathlib import Path
 import re
@@ -116,7 +132,7 @@ patterns = {
 }
 hits = []
 for p in sorted(Path(".").rglob("*")):
-    if not p.is_file() or p.suffix in {".png", ".jpg", ".mp4", ".pyc"} or ".git" in p.parts:
+    if not p.is_file() or p.suffix in {".png", ".jpg", ".mp4", ".pyc"} or ".git" in p.parts or "__pycache__" in p.parts:
         continue
     txt = p.read_text(encoding="utf-8", errors="ignore")
     for name, rx in patterns.items():

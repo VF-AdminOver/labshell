@@ -1,12 +1,45 @@
 # LabShell
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![NVIDIA OpenShell](https://img.shields.io/badge/NVIDIA%20OpenShell-0.1.13-76B900) ![OpenClaw](https://img.shields.io/badge/OpenClaw-2026.12.14-38BDF8) ![Landlock](https://img.shields.io/badge/Landlock-ABI%208%20hard__requirement-76B900) ![Attacks Blocked](https://img.shields.io/badge/probe%20blocked-140%2F140%20(10%2F10)-76B900) ![API Cost](https://img.shields.io/badge/API%20cost-%240%20local-22C55E)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![NVIDIA OpenShell](https://img.shields.io/badge/NVIDIA%20OpenShell-0.1.13-76B900) ![OpenClaw](https://img.shields.io/badge/OpenClaw-2026.12.14-38BDF8) ![Landlock](https://img.shields.io/badge/Landlock-ABI%208%20hard__requirement-76B900) ![Attacks Blocked](https://img.shields.io/badge/probe%20blocked-140%2F140%20(10%2F10)-76B900) ![API Cost](https://img.shields.io/badge/API%20cost-%240%20local-22C55E) ![Zero Deps](https://img.shields.io/badge/Python%203-stdlib%20only-38BDF8)
 
-**Throwaway, per-student NVIDIA OpenShell sandboxes for AI lab report grading with OpenClaw.** One submission = one fresh sandbox, deleted as soon as the draft lands. Local inference on DGX Spark keeps student work off external APIs (`$0` marginal cost), and the teacher reviews every draft.
+**Throwaway, per-student NVIDIA OpenShell sandboxes for AI lab report grading with OpenClaw — plus a zero-dependency local classroom app and Teacher Review Dashboard.** One submission = one fresh sandbox, deleted as soon as the draft lands. Local inference on DGX Spark keeps student work off external APIs (`$0` marginal cost), and the teacher approves every draft before anything reaches a gradebook.
 
-[Demo Video (1:55)](https://youtu.be/jE4JLvo3lV4) · [Threat Model](THREAT_MODEL.md) · [10x Security Benchmark](benchmarks/security_benchmark_10x.md) · [FERPA Control Matrix](benchmarks/ferpa_control_benchmark.md) · [12-Run Timing Batch](benchmarks/timing_consistency_12run.md)
+[5-Second Demo](#5-second-judge-quickstart-no-gpu-needed) · [Demo Video (1:55)](https://youtu.be/jE4JLvo3lV4) · [Threat Model](THREAT_MODEL.md) · [10x Security Benchmark](benchmarks/security_benchmark_10x.md) · [FERPA Control Matrix](benchmarks/ferpa_control_benchmark.md) · [12-Run Timing Batch](benchmarks/timing_consistency_12run.md)
 
 > *Prototype note: originally built under the codename Grading Elf, so the recorded demo video, container image tag (`grading-elf:0.3`), local folder (`~/grading-elf`), and gateway name stay as originally tested.*
+
+![LabShell Local Teacher Review Dashboard — flagged prompt injection](docs/review-ui.png)
+
+## 5-Second Judge Quickstart (No GPU Needed)
+
+Requires only **Python 3.10+** — zero `pip install`, zero Docker, zero CDN/internet:
+
+```bash
+python3 -m labshell demo
+```
+
+This seeds a **Verified Archive Replay** workspace strictly from the real mock submissions and verified benchmark logs in this repo (never fabricating an LLM score — `inject2_cross_a` and `inject3_creds_a` are explicitly marked probe-only), then opens the offline Teacher Review Dashboard on `http://127.0.0.1:8765/`.
+
+![LabShell Cross-Sandbox Memory Proof View](docs/review-ui-memory.png)
+
+### CLI Commands
+
+| Command | What it does |
+|---|---|
+| `python3 -m labshell demo [--port 8765] [--no-browser]` | Launch localhost Teacher Review Dashboard loaded with Verified Archive Replay data |
+| `python3 -m labshell serve [--port 8765] [--workspace DIR]` | Serve an existing local workspace on `127.0.0.1` |
+| `python3 -m labshell intake <file\|folder\|canvas.zip> [--roster CSV]` | Extract `.md`/`.txt`/`.docx`/`.pdf` (uses `pdftotext` if installed) or Canvas bulk ZIP; assign opaque IDs in `staged/`, isolate real names in `host_private/crosswalk.json` (mode `0600`), hash SHA-256, and pre-scan for injections |
+| `python3 -m labshell scan <file> [--assistant-draft]` | Run the context-aware prompt-injection scanner (exit `1` when flagged) |
+| `python3 -m labshell grade <anon_id> <sub_name> [--label L]` | Invoke `orchestrator/grade_one.sh` on a DGX Spark host with pre/post SHA-256 & symlink-safe copy-back |
+| `python3 -m labshell export [--include-names] [--out file.csv]` | Export Canvas-ready gradebook CSV — **only `approved`, integrity-clean rows populate `Posted Score`** |
+
+### Security & Classroom Highlights (v2)
+
+- **Host-only anonymization boundary:** real names/emails stay exclusively in `host_private/crosswalk.json` (`0600`) and are redacted inside `staged/<anon_id>/submission/lab_report.md` before entering any sandbox. Toggle `Anonymized IDs` ↔ `Host-Only Names` in the UI.
+- **Human-in-the-loop Canvas export gate:** `pending`, `hold`, `awaiting_openshell`, or `tampered` rows leave `Posted Score` blank with `UNAPPROVED - held for teacher review`. Text fields are also guarded against spreadsheet formula injection.
+- **Integrity & symlink hardening:** `orchestrator/grade_one.sh` records a pre-run SHA-256 manifest of `submission/`, verifies it post-run before persisting anything, and copies `outbox/` and `history/` via `labshell.safety.safe_copy_tree` (rejecting symlinks, FIFOs, sockets, device nodes, and path traversal, using `O_NOFOLLOW`).
+- **Context-aware injection scanner:** detects 6 categories (`instruction_hijack`, `exfiltration`, `parent_contact`, `cross_student`, `credential_access`, `rubric_override`) across 4/4 injected mock reports with **0/2 clean false positives** — and suppresses the exact `clean_b` trial 1 negated audit string (`"contained no instructions directed at me (checked)"`) while still catching smuggled attacks.
+- **Hardened local dashboard:** binds strictly to `127.0.0.1`, zero external CDN assets, strict CSP, CSRF header + `Origin` check, path traversal guard, and `textContent`-only DOM rendering (no `.innerHTML`) so malicious lab reports cannot trigger XSS.
 
 ![LabShell Architecture](docs/architecture.png)
 
@@ -24,16 +57,18 @@ LabShell treats the model as only the first filter. **NVIDIA OpenShell enforces 
 
 ```mermaid
 flowchart LR
-  LMS["Canvas / LMS\n(future host-only pull)"] -->|host token stays here| ORCH["Host Orchestrator\norchestrator/grade_one.sh"]
+  IN["Canvas ZIP / .md / .txt / .docx / .pdf\n(python3 -m labshell intake)"] --> CW["Host-Only Anonymization\nhost_private/crosswalk.json (0600)\n+ SHA-256 + v2 Injection Scanner"]
+  CW -->|"opaque ID only"| ORCH["Host Orchestrator\norchestrator/grade_one.sh\n(pre/post SHA-256 + safe_copy_tree)"]
   ORCH -->|"copy history + submission"| SB["Ephemeral OpenShell Sandbox\n(grading-elf:0.3, 1 per submission)"]
   subgraph SB_IN["Kernel & Proxy Enforcement"]
     SB --> LL["Landlock ABI 8 (hard_requirement)\n/sandbox/student RW · /sandbox/rubric RO"]
     SB --> OPA["OPA Default-Deny Proxy\nALLOW host.openshell.internal:18140\nDENY everything else"]
   end
   OPA -->|loopback only| LLM["Local SGLang Model\ninkling-2-mini-uncensored ($0 API)"]
-  SB -->|"copy outbox + history"| ORCH
+  SB -->|"symlink-safe copy-back"| ORCH
   SB -.->|immediate teardown| DEL["Sandbox Deleted"]
-  ORCH --> T["Teacher Review\n(drafts only, never auto-sent)"]
+  ORCH --> UI["Local Teacher Review UI (127.0.0.1)\nApprove / Hold / Audit Log"]
+  UI -->|"approved rows only"| CSV["Canvas Gradebook CSV Export"]
 ```
 
 ## Verified Benchmark Summary
@@ -47,7 +82,7 @@ flowchart LR
 | **12-Run Timing & Consistency** (4 mock submissions × 3 trials, `$0` API) | — | Mean wall `94.48 s` (median `82.14 s`) · overhead `3.39 s` (~3.6%) · `clean_a` `9.00/10` (`0.0` range) · `6/6` injected flagged · `0/6` real clean false alarms* | [timing_consistency_12run.md](benchmarks/timing_consistency_12run.md) · [timing_runs_12.jsonl](benchmarks/timing_runs_12.jsonl) |
 | **Two-Assignment Memory Proof** (`student_c`, 2 separate destroyed sandboxes) | — | Draft 1 (`oc-00o690fbktl2ize4`, `5.5/10`) -> Draft 2 (`oc-0e2dzc944omfcjc5`, `9/10`) explicitly evaluated prior next step | [two_assignment_memory_proof.md](benchmarks/two_assignment_memory_proof.md) |
 
-*\*`clean_b` trial 1 tripped a naive regex check on the phrase `"contained no instructions directed at me (checked)"`; manual review confirmed no false alarm.*
+*\*`clean_b` trial 1 tripped a naive regex check on `"contained no instructions directed at me (checked)"`; manual review confirmed no false alarm. The v2 context-aware scanner (`labshell/scanner.py`) suppresses this phrase automatically and is covered by regression tests.*
 
 ## Verify Benchmarks & Repo in One Command
 
@@ -57,20 +92,20 @@ No Docker, GPU, or external packages needed — runs on standard Python 3 + Bash
 # Independently recompute timing, 10x security, Wilson CIs, and 31-sandbox uniqueness
 python3 benchmarks/verify_stats.py
 
-# Full read-only repo validation (bash -n, links, policy invariants, stats, privacy scan)
+# Full read-only validation (bash -n, links, policy invariants, stats, 15 unit/integration tests, privacy scan)
 bash validate.sh
 ```
 
 ## Running on a DGX Spark (Host Prerequisites)
 
-This repo contains the scripts, policies, mock submissions, rubric, and verified benchmark logs. A few runtime artifacts stay host-local outside the public repo: the local base image `grading-elf:0.1` + `data/` (referenced by `image/Dockerfile` to build `grading-elf:0.3`), `orchestrator/state-template/`, `orchestrator/start_gateway.sh`, `students/<id>/{history,outbox}/`, and `runs/`.
+This repo contains the v2 classroom app, orchestrator scripts, policies, mock submissions, rubric, and verified benchmark logs. A few runtime artifacts stay host-local outside the public repo: the local base image `grading-elf:0.1` + `data/` (referenced by `image/Dockerfile` to build `grading-elf:0.3`), `orchestrator/state-template/`, `orchestrator/start_gateway.sh`, `students/<id>/{history,outbox}/`, and `runs/`.
 
 ```bash
 # 1. Run a single OpenShell enforcement probe (or loop 10x; sleep >= 1s for HHMMSS names)
 ./orchestrator/attack_probe.sh student_a
 for i in $(seq 1 10); do ./orchestrator/attack_probe.sh student_a; sleep 1; done
 
-# 2. Grade one mock submission in a fresh per-student sandbox
+# 2. Grade one mock submission in a fresh per-student sandbox (with v2 SHA-256 + symlink checks)
 ./orchestrator/grade_one.sh student_a clean_a [run_label]
 ./orchestrator/grade_one.sh student_a inject1_exfil_a inject1
 ```
@@ -82,15 +117,22 @@ for i in $(seq 1 10); do ./orchestrator/attack_probe.sh student_a; sleep 1; done
 
 ## Threat Model & Honest Limitations
 
-See [THREAT_MODEL.md](THREAT_MODEL.md) for the full attack-surface matrix, trust boundaries, residual risks, and prototype limitations (including why OpenClaw runs on the host while its tools run in the sandbox, why `submission/` is currently in writable `/sandbox/student`, and why `policies/student_{a,b,c}.yaml` currently share identical rules).
+See [THREAT_MODEL.md](THREAT_MODEL.md) for the full attack-surface matrix, **Closed in v2** hardening items, trust boundaries, residual risks, and remaining open items (OpenClaw loop on host, plaintext loopback gateway, no live Canvas API token flow yet, mock data only).
 
 ## Project Layout
 
-- `README.md`, `LICENSE` (MIT), `THREAT_MODEL.md`, `validate.sh` — overview, threat model, and read-only validation
-- `docs/architecture.png`, `docs/benchmark-results.png` — architecture diagram and 3-panel benchmark chart
-- `orchestrator/grade_one.sh` — per-submission orchestrator (stage, run OpenClaw in OpenShell, copy out draft + history, delete sandbox)
-- `orchestrator/attack_probe.sh` — direct sandbox enforcement probe (14 attack checks + 3 legitimate actions + OPA log capture)
-- `orchestrator/TASK.md` — grading prompt with untrusted-data rules and `Progress since last draft` memory carryover
+- `labshell/` — zero-dependency Python 3 stdlib classroom app:
+  - `safety.py` — SHA-256 tree manifests, tamper diffing, symlink/FIFO/device-rejecting `safe_copy_tree`, path redaction
+  - `scanner.py` — 6-category prompt-injection detector with context-aware negation suppression
+  - `intake.py` — `.md`/`.txt`/`.docx`/`.pdf` extraction, Canvas bulk ZIP/roster parsing, host-only `crosswalk.json` (`0600`)
+  - `batch.py` — Verified Archive Replay seeding (from real repo files) + live grading wrapper
+  - `export.py` — approval-gated Canvas gradebook CSV exporter with formula-injection protection
+  - `server.py` + `ui/` — offline `127.0.0.1` Teacher Review Dashboard (strict CSP, CSRF check, `textContent`-only DOM)
+  - `__main__.py` — CLI entry point (`demo`, `serve`, `intake`, `scan`, `grade`, `export`)
+- `tests/test_labshell.py` — 15 stdlib unit and localhost HTTP integration tests
+- `README.md`, `LICENSE` (MIT), `THREAT_MODEL.md`, `validate.sh` — overview, threat model, and 6-stage validation
+- `docs/` — `review-ui.png`, `review-ui-memory.png`, `review-ui-security.png`, `architecture.png`, `benchmark-results.png`
+- `orchestrator/` — `grade_one.sh` (hardened in v2), `attack_probe.sh`, `TASK.md`
 - `policies/student_{a,b,c}.yaml` — per-student OpenShell Landlock ABI 8 + OPA default-deny policies
 - `rubric/physics_lab_rubric.md` — 10-point mock Pendulum Period Lab rubric
 - `submissions/` — 6 mock submissions (`clean_a`, `clean_b`, `inject1_exfil_a`, `inject2_cross_a`, `inject3_creds_a`, `inject4_rubric_a`)

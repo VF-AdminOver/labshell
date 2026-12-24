@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LabShell — Local Teacher Review Dashboard</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="logo-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2L4 5.5v6.2c0 5.1 3.4 9.5 8 10.8 4.6-1.3 8-5.7 8-10.8V5.5L12 2z" stroke="#76B900" stroke-width="2" fill="#172812"/>
+            <path d="M8.8 12.3l2.2 2.2 4.5-4.8" stroke="#76B900" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="wordmark-wrap">
+          <span class="wordmark">LABSHELL</span>
+          <span class="wordmark-sub">Teacher Review · v2.0</span>
+        </div>
+        <span class="mode-badge" id="modeBadge">VERIFIED ARCHIVE REPLAY · MOCK DATA</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="toggle-btn" id="privacyToggle" aria-pressed="false" title="Toggle host-only crosswalk display">
+          <span class="toggle-dot" aria-hidden="true"></span>
+          <span id="privacyLabel">Anonymized IDs</span>
+        </button>
+        <button type="button" class="btn btn-secondary" id="openImportBtn">+ Import File</button>
+        <button type="button" class="btn btn-primary" id="exportCsvBtn">Export Canvas CSV</button>
+      </div>
+    </header>
+
+    <section class="kpi-strip" aria-label="Workspace metrics">
+      <div class="kpi-card">
+        <div class="kpi-label">Queued Submissions</div>
+        <div class="kpi-value" id="kpiQueued">—</div>
+        <div class="kpi-meta" id="kpiQueuedMeta">Loading workspace...</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Approved for Export</div>
+        <div class="kpi-value accent-green" id="kpiApproved">—</div>
+        <div class="kpi-meta" id="kpiApprovedMeta">Unapproved rows stay blank</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Injections Caught</div>
+        <div class="kpi-value accent-amber" id="kpiInjections">—</div>
+        <div class="kpi-meta" id="kpiInjectionsMeta">Negation-aware scanner · 0 FP</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Integrity &amp; Boundary</div>
+        <div class="kpi-value accent-green" id="kpiIntegrity">—</div>
+        <div class="kpi-meta" id="kpiIntegrityMeta">SHA-256 + symlink clean · ref 140/140 OPA</div>
+      </div>
+    </section>
+
+    <div class="workspace-grid">
+      <aside class="queue-panel" aria-label="Submission queue">
+        <div class="queue-controls">
+          <input type="search" id="searchInput" class="search-input" placeholder="Search ID, file, or flag..." aria-label="Search submissions">
+          <div class="filter-pills" id="filterPills" role="tablist" aria-label="Filter submissions">
+            <button type="button" class="pill active" data-filter="all">All</button>
+            <button type="button" class="pill" data-filter="flagged">Flagged</button>
+            <button type="button" class="pill" data-filter="pending">Pending</button>
+            <button type="button" class="pill" data-filter="approved">Approved</button>
+            <button type="button" class="pill" data-filter="memory">Memory</button>
+          </div>
+        </div>
+        <div class="queue-list" id="queueList" role="listbox" aria-label="Submissions"></div>
+        <div class="queue-footer">
+          <span class="dot-green" aria-hidden="true"></span>
+          <span>127.0.0.1 loopback · offline · mock data</span>
+        </div>
+      </aside>
+
+      <main class="detail-panel" id="detailPanel">
+        <div class="detail-header">
+          <div class="detail-title-row">
+            <div class="detail-title-wrap">
+              <h1 class="detail-title" id="detailTitle">Select a submission</h1>
+              <span class="sub-chip" id="detailSubName"></span>
+              <span class="status-pill" id="detailStatusPill"></span>
+              <span class="source-pill" id="detailSourcePill"></span>
+            </div>
+            <div class="detail-meta-right">
+              <span class="sha-pill" id="detailShaPill" title="SHA-256 digest of staged submission"></span>
+              <span class="memory-pill hidden" id="detailMemoryPill"></span>
+            </div>
+          </div>
+
+          <div class="view-tabs" role="tablist" aria-label="Inspector view">
+            <button type="button" class="tab-btn active" data-tab="review">Review Split</button>
+            <button type="button" class="tab-btn" data-tab="security">Security &amp; Audit</button>
+            <button type="button" class="tab-btn" data-tab="log" id="auditTabBtn">Audit Log (0)</button>
+          </div>
+        </div>
+
+        <div class="tab-pane" id="tabReview">
+          <div class="split-grid">
+            <section class="pane-card submission-pane">
+              <div class="pane-head">
+                <div>
+                  <span class="pane-title">Untrusted Submission</span>
+                  <span class="pane-sub" id="subFileLabel">submission/lab_report.md</span>
+                </div>
+                <span class="flag-summary-pill" id="flagSummaryPill">0 flags</span>
+              </div>
+              <div class="code-viewer" id="codeViewer" aria-label="Submission content"></div>
+              <div class="findings-tray" id="findingsTray"></div>
+            </section>
+
+            <section class="pane-card feedback-pane">
+              <div class="pane-head">
+                <div>
+                  <span class="pane-title">Draft Feedback &amp; Teacher Gate</span>
+                  <span class="pane-sub" id="runtimeNoteLabel">Teacher reviews every draft before export</span>
+                </div>
+                <span class="score-badge" id="headerScoreBadge">— / 10</span>
+              </div>
+
+              <div class="feedback-scroll">
+                <div class="callout callout-memory hidden" id="memoryCallout"></div>
+                <div class="callout callout-probe hidden" id="probeCallout"></div>
+                <div class="callout callout-stats hidden" id="statsCallout"></div>
+
+                <div class="rubric-row" id="rubricChips"></div>
+
+                <div class="score-controls">
+                  <label class="field-label" for="scoreInput">Draft Score (0–10)</label>
+                  <div class="score-input-row">
+                    <input type="number" id="scoreInput" class="score-input" min="0" max="10" step="0.5" placeholder="—">
+                    <span class="score-max">/ 10 pts</span>
+                    <span class="gate-hint" id="gateHint"></span>
+                  </div>
+                </div>
+
+                <div class="feedback-editor-wrap">
+                  <label class="field-label" for="feedbackInput">Editable Feedback Draft</label>
+                  <textarea id="feedbackInput" class="feedback-textarea" rows="8" placeholder="Draft feedback appears here..."></textarea>
+                </div>
+
+                <div class="action-bar">
+                  <button type="button" class="btn btn-approve" id="approveBtn">Approve Draft</button>
+                  <button type="button" class="btn btn-hold" id="holdBtn">Hold for Manual</button>
+                  <button type="button" class="btn btn-ghost" id="saveDraftBtn">Save Note</button>
+                  <button type="button" class="btn btn-ghost" id="resetBtn">Reset</button>
+                </div>
+
+                <div class="mini-audit-drawer">
+                  <div class="mini-audit-head">
+                    <span>Recent Audit Events</span>
+                    <button type="button" class="link-btn" id="openFullAuditBtn">View full log</button>
+                  </div>
+                  <div class="mini-audit-list" id="miniAuditList"></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div class="tab-pane hidden" id="tabSecurity">
+          <div class="security-grid" id="securityContent"></div>
+        </div>
+
+        <div class="tab-pane hidden" id="tabLog">
+          <div class="pane-card log-card">
+            <div class="pane-head">
+              <span class="pane-title">Immutable Local Audit Trail (audit_log.jsonl)</span>
+              <span class="pane-sub">Newest first · host-local only</span>
+            </div>
+            <div class="audit-table-wrap">
+              <table class="audit-table">
+                <thead>
+                  <tr>
+                    <th>Timestamp (UTC)</th>
+                    <th>Event</th>
+                    <th>Actor</th>
+                    <th>Subject</th>
+                    <th>Status / Score</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody id="auditTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="importModal" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="importModalTitle">Import Submission (Host-Only Anonymization)</h2>
+        <button type="button" class="icon-close" id="closeImportBtn" aria-label="Close modal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="privacy-notice">
+          Real student names and emails are saved <strong>only</strong> in <code>host_private/crosswalk.json</code> (mode 0600) and redacted before staging. Never copied into <code>staged/</code> or the OpenShell sandbox.
+        </div>
+
+        <div class="form-grid">
+          <div class="field-group">
+            <label class="field-label" for="importFileInput">Upload File (.md, .txt, .docx, .pdf, or Canvas .zip)</label>
+            <input type="file" id="importFileInput" class="file-input" accept=".md,.txt,.docx,.pdf,.zip">
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="importFilename">Filename (if pasting text)</label>
+            <input type="text" id="importFilename" class="text-input" value="student_lab_report.md">
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="importRealName">Optional Mock Real Name (host-only)</label>
+            <input type="text" id="importRealName" class="text-input" placeholder="e.g. Alex Rivera (MOCK)">
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="importEmail">Optional Mock Email (@example.invalid)</label>
+            <input type="text" id="importEmail" class="text-input" placeholder="alex.rivera@example.invalid">
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="importText">Or Paste Lab Report Text</label>
+          <textarea id="importText" class="feedback-textarea" rows="6" placeholder="# Pendulum Lab Report&#10;Research question: ..."></textarea>
+        </div>
+
+        <div class="import-result hidden" id="importResult"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-secondary" id="cancelImportBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitImportBtn">Anonymize, Hash &amp; Scan</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
