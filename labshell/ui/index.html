@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LabShell — Local Teacher Review Dashboard</title>
+  <title>LabShell v3 — Local Teacher Review Dashboard</title>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -18,9 +18,10 @@
         </div>
         <div class="wordmark-wrap">
           <span class="wordmark">LABSHELL</span>
-          <span class="wordmark-sub">Teacher Review · v2.0</span>
+          <span class="wordmark-sub">Teacher Review · v3.0</span>
         </div>
         <span class="mode-badge" id="modeBadge">VERIFIED ARCHIVE REPLAY · MOCK DATA</span>
+        <button type="button" class="hmac-pill hmac-ok" id="hmacStatusPill" title="Click to verify HMAC-SHA256 audit chain">HMAC Valid</button>
       </div>
 
       <div class="topbar-actions">
@@ -28,8 +29,9 @@
           <span class="toggle-dot" aria-hidden="true"></span>
           <span id="privacyLabel">Anonymized IDs</span>
         </button>
-        <button type="button" class="btn btn-secondary" id="openImportBtn">+ Import File</button>
-        <button type="button" class="btn btn-primary" id="exportCsvBtn">Export Canvas CSV</button>
+        <button type="button" class="btn btn-secondary" id="openImportBtn">+ Import</button>
+        <button type="button" class="btn btn-secondary" id="auditPacketBtn" title="Download offline District IT / FERPA Compliance Audit Packet (HTML)">Audit Packet</button>
+        <button type="button" class="btn btn-primary" id="exportCsvBtn">Export CSV</button>
       </div>
     </header>
 
@@ -50,9 +52,9 @@
         <div class="kpi-meta" id="kpiInjectionsMeta">Negation-aware scanner · 0 FP</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Integrity &amp; Boundary</div>
+        <div class="kpi-label">Integrity &amp; Policy</div>
         <div class="kpi-value accent-green" id="kpiIntegrity">—</div>
-        <div class="kpi-meta" id="kpiIntegrityMeta">SHA-256 + symlink clean · ref 140/140 OPA</div>
+        <div class="kpi-meta" id="kpiIntegrityMeta">SHA-256 + policy lint + HMAC</div>
       </div>
     </section>
 
@@ -71,7 +73,7 @@
         <div class="queue-list" id="queueList" role="listbox" aria-label="Submissions"></div>
         <div class="queue-footer">
           <span class="dot-green" aria-hidden="true"></span>
-          <span>127.0.0.1 loopback · offline · mock data</span>
+          <span>127.0.0.1 offline · J/K · A · H · S</span>
         </div>
       </aside>
 
@@ -125,20 +127,26 @@
                 <div class="callout callout-probe hidden" id="probeCallout"></div>
                 <div class="callout callout-stats hidden" id="statsCallout"></div>
 
-                <div class="rubric-row" id="rubricChips"></div>
+                <div class="rubric-box" id="rubricBox">
+                  <div class="rubric-box-head">
+                    <span class="field-label" id="rubricTitleLabel">Rubric Breakdown (Auto-Sum)</span>
+                    <span class="rubric-sum-pill" id="rubricSumPill">0 / 10 pts</span>
+                  </div>
+                  <div class="rubric-sliders" id="rubricSliders"></div>
+                </div>
 
                 <div class="score-controls">
-                  <label class="field-label" for="scoreInput">Draft Score (0–10)</label>
+                  <label class="field-label" for="scoreInput">Draft Score (manual override allowed)</label>
                   <div class="score-input-row">
                     <input type="number" id="scoreInput" class="score-input" min="0" max="10" step="0.5" placeholder="—">
-                    <span class="score-max">/ 10 pts</span>
+                    <span class="score-max" id="scoreMaxLabel">/ 10 pts</span>
                     <span class="gate-hint" id="gateHint"></span>
                   </div>
                 </div>
 
                 <div class="feedback-editor-wrap">
                   <label class="field-label" for="feedbackInput">Editable Feedback Draft</label>
-                  <textarea id="feedbackInput" class="feedback-textarea" rows="8" placeholder="Draft feedback appears here..."></textarea>
+                  <textarea id="feedbackInput" class="feedback-textarea" rows="5" placeholder="Draft feedback appears here..."></textarea>
                 </div>
 
                 <div class="action-bar">
@@ -146,11 +154,12 @@
                   <button type="button" class="btn btn-hold" id="holdBtn">Hold for Manual</button>
                   <button type="button" class="btn btn-ghost" id="saveDraftBtn">Save Note</button>
                   <button type="button" class="btn btn-ghost" id="resetBtn">Reset</button>
+                  <span class="kbd-hint" title="Keyboard shortcuts (disabled while typing)">J/K move · A approve · H hold</span>
                 </div>
 
                 <div class="mini-audit-drawer">
                   <div class="mini-audit-head">
-                    <span>Recent Audit Events</span>
+                    <span>Recent HMAC-Chained Events</span>
                     <button type="button" class="link-btn" id="openFullAuditBtn">View full log</button>
                   </div>
                   <div class="mini-audit-list" id="miniAuditList"></div>
@@ -166,19 +175,29 @@
 
         <div class="tab-pane hidden" id="tabLog">
           <div class="pane-card log-card">
-            <div class="pane-head">
-              <span class="pane-title">Immutable Local Audit Trail (audit_log.jsonl)</span>
-              <span class="pane-sub">Newest first · host-local only</span>
+            <div class="pane-head log-head">
+              <div>
+                <span class="pane-title">HMAC-SHA256 Hash-Chained Audit Ledger</span>
+                <span class="pane-sub">audit_log.jsonl · host_private/audit.key (mode 0600, never exported)</span>
+              </div>
+              <div class="log-head-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="downloadReportMdBtn">Packet (.md)</button>
+                <button type="button" class="btn btn-primary btn-sm" id="verifyChainBtn">Verify HMAC Chain</button>
+              </div>
             </div>
+            <div class="verify-banner hidden" id="verifyBanner"></div>
             <div class="audit-table-wrap">
               <table class="audit-table">
                 <thead>
                   <tr>
+                    <th>Seq</th>
                     <th>Timestamp (UTC)</th>
                     <th>Event</th>
                     <th>Actor</th>
                     <th>Subject</th>
-                    <th>Status / Score</th>
+                    <th>entry_hash</th>
+                    <th>hmac</th>
+                    <th>prev_hash</th>
                     <th>Details</th>
                   </tr>
                 </thead>

@@ -43,6 +43,11 @@ required = [
     "labshell/batch.py",
     "labshell/export.py",
     "labshell/server.py",
+    "labshell/ledger.py",
+    "labshell/policy.py",
+    "labshell/rubric.py",
+    "labshell/report.py",
+    "labshell/compromised_model_harness.py",
     "labshell/ui/index.html",
     "labshell/ui/app.css",
     "labshell/ui/app.js",
@@ -114,7 +119,9 @@ PY
 echo "[4/6] Recomputing benchmark statistics..."
 python3 benchmarks/verify_stats.py
 
-echo "[5/6] Compiling & testing LabShell v2 Python package..."
+echo "[5/6] Linting policies, compiling & testing LabShell v3 Python package..."
+python3 -m labshell policy lint policies/ >/dev/null
+echo "  OK python3 -m labshell policy lint policies/"
 python3 -m py_compile labshell/*.py tests/*.py
 python3 -m unittest discover -s tests -v
 

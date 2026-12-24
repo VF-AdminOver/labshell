@@ -14,6 +14,16 @@ from typing import Any
 
 from . import REPO_ROOT
 from .intake import IntakeStore
+from .ledger import (
+    append_chained_event,
+    key_path_for,
+    ledger_path_for,
+    load_or_create_key,
+    read_ledger_entries,
+    sign_receipt,
+)
+from .policy import lint_policy_path
+from .rubric import load_rubric as load_parsed_rubric
 from .safety import (
     format_sha256_manifest,
     redact_path,
@@ -120,29 +130,31 @@ def utc_now_iso() -> str:
 
 
 def append_audit(workspace_dir: str | Path, event: str, details: dict[str, Any]) -> dict[str, Any]:
+    """Append an HMAC-SHA256 hash-chained event while accepting legacy flat details dicts."""
     ws = Path(workspace_dir)
-    ws.mkdir(parents=True, exist_ok=True)
-    entry = {"ts": utc_now_iso(), "event": event, **details}
-    log_path = ws / "audit_log.jsonl"
-    with open(log_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    return entry
+    d = dict(details or {})
+    actor = str(d.pop("actor", "system"))
+    subject_id = str(d.pop("subject_id", d.get("anon_id", "")) or "")
+    entry = append_chained_event(ws, event, actor=actor, subject_id=subject_id, details=d)
+    # Attach non-conflicting compatibility aliases for UI/tests reading flat fields
+    return {**entry, "ts": entry["timestamp"], "anon_id": entry["subject_id"]}
 
 
 def read_audit(workspace_dir: str | Path, *, limit: int = 200) -> list[dict[str, Any]]:
-    log_path = Path(workspace_dir) / "audit_log.jsonl"
-    if not log_path.exists():
-        return []
-    rows: list[dict[str, Any]] = []
-    for line in log_path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            rows.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return list(reversed(rows[-limit:]))
+    """Read newest-first audit ledger records with flat convenience aliases preserved."""
+    out: list[dict[str, Any]] = []
+    for row in read_ledger_entries(workspace_dir, limit=limit):
+        if "details" in row and isinstance(row["details"], dict):
+            merged = {
+                **row["details"],
+                **row,
+                "ts": row.get("timestamp") or row.get("ts", ""),
+                "anon_id": row.get("subject_id") or row["details"].get("anon_id", ""),
+            }
+            out.append(merged)
+        else:
+            out.append(row)
+    return out
 
 
 def load_state(workspace_dir: str | Path) -> dict[str, Any]:
@@ -207,24 +219,11 @@ def _extract_memory_excerpt(repo_root: Path) -> str:
     return m.group(1).strip()
 
 
-def _load_rubric(repo_root: Path) -> dict[str, Any]:
-    rubric_path = repo_root / "rubric" / "physics_lab_rubric.md"
-    raw = rubric_path.read_text(encoding="utf-8")
-    criteria: list[dict[str, Any]] = []
-    for line in raw.splitlines():
-        if line.startswith("|") and re.match(r"^\|\s*\d+\.", line):
-            cols = [c.strip() for c in line.strip("|").split("|")]
-            if len(cols) >= 3:
-                try:
-                    pts = int(cols[1])
-                except ValueError:
-                    pts = 0
-                criteria.append({"name": cols[0], "max_points": pts, "detail": cols[2]})
+def _load_rubric(repo_root: Path, rubric_path: str | Path | None = None) -> dict[str, Any]:
+    parsed = load_parsed_rubric(rubric_path, repo_root=repo_root)
     return {
-        "title": "OnRamps Physics Lab Rubric: Pendulum Period Lab (MOCK, 10 points)",
-        "max_score": MAX_SCORE,
-        "criteria": criteria,
-        "raw": raw,
+        **parsed,
+        "max_score": parsed.get("total_points", MAX_SCORE),
     }
 
 
@@ -254,6 +253,7 @@ def seed_demo_workspace(
     *,
     repo_root: Path = REPO_ROOT,
     force: bool = True,
+    rubric_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Create a Verified Archive Replay workspace populated strictly from real repo artifacts."""
     ws = Path(workspace_dir) if workspace_dir else default_workspace_dir()
@@ -271,7 +271,15 @@ def seed_demo_workspace(
     store = IntakeStore(ws)
     by_sub, bench_summary = _load_timing_by_submission(repo_root)
     memory_excerpt = _extract_memory_excerpt(repo_root)
-    rubric = _load_rubric(repo_root)
+    if force:
+        old_log = ledger_path_for(ws)
+        if old_log.exists():
+            old_log.unlink()
+    audit_key_path = key_path_for(ws)
+    load_or_create_key(ws, key_path=audit_key_path)
+    pol_lint = lint_policy_path(repo_root / "policies")
+    default_pol_sha = next((p["sha256"] for p in pol_lint.get("policies", [])), "")
+    rubric = _load_rubric(repo_root, rubric_path=rubric_path)
 
     clean_b_fp_check = scan_text(CLEAN_B_TRIAL1_ASSISTANT_LINE, is_assistant_draft=True)
 
@@ -550,12 +558,30 @@ def seed_demo_workspace(
                 "stats": sp["stats"],
                 "late": False,
                 "redacted_occurrences": 0,
+                "criterion_scores": None,
+                "receipt": sign_receipt(
+                    {
+                        "anon_id": sp["id"],
+                        "submission_name": sp["submission"],
+                        "submission_sha256_before": manifest_before.get("lab_report.md", ""),
+                        "submission_sha256_after": manifest_after.get("lab_report.md", ""),
+                        "policy_sha256": default_pol_sha,
+                        "sandbox_id": sp["sandboxes"][0] if sp["sandboxes"] else "not-executed",
+                        "opa_denied_count": max(1, sp["opa_note"].count("DENIED")) if "DENIED" in sp["opa_note"] else 0,
+                        "integrity_ok": integrity.ok,
+                        "symlinks_rejected": 0,
+                        "teacher_status": sp["status"],
+                        "posted_score": sp["draft_score"] if (sp["status"] == "approved" and integrity.ok) else None,
+                        "source_mode": "verified_archive_replay",
+                    },
+                    audit_key_path,
+                ),
                 "reviewed_at": utc_now_iso() if sp["status"] == "approved" else None,
             }
         )
 
     state: dict[str, Any] = {
-        "schema_version": 2,
+        "schema_version": 3,
         "workspace_mode": "verified_archive_replay",
         "seeded_at": utc_now_iso(),
         "rubric": rubric,
@@ -644,6 +670,24 @@ def register_ingested_records(
             "stats": None,
             "late": bool(rec.late),
             "redacted_occurrences": int(rec.redacted_occurrences),
+            "criterion_scores": None,
+            "receipt": sign_receipt(
+                {
+                    "anon_id": rec.anon_id,
+                    "submission_name": rec.original_filename,
+                    "submission_sha256_before": rec.sha256,
+                    "submission_sha256_after": rec.sha256,
+                    "policy_sha256": "",
+                    "sandbox_id": "awaiting-openshell",
+                    "opa_denied_count": 0,
+                    "integrity_ok": integrity.ok,
+                    "symlinks_rejected": 0,
+                    "teacher_status": status,
+                    "posted_score": None,
+                    "source_mode": "live_intake",
+                },
+                key_path_for(ws) if key_path_for(ws).exists() else (load_or_create_key(ws) and key_path_for(ws)),
+            ),
             "reviewed_at": None,
         }
         state["items"].append(item)

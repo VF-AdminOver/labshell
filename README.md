@@ -1,6 +1,6 @@
 # LabShell
 
-![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![NVIDIA OpenShell](https://img.shields.io/badge/NVIDIA%20OpenShell-0.1.13-76B900) ![OpenClaw](https://img.shields.io/badge/OpenClaw-2026.12.14-38BDF8) ![Landlock](https://img.shields.io/badge/Landlock-ABI%208%20hard__requirement-76B900) ![Attacks Blocked](https://img.shields.io/badge/probe%20blocked-140%2F140%20(10%2F10)-76B900) ![API Cost](https://img.shields.io/badge/API%20cost-%240%20local-22C55E) ![Zero Deps](https://img.shields.io/badge/Python%203-stdlib%20only-38BDF8)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![NVIDIA OpenShell](https://img.shields.io/badge/NVIDIA%20OpenShell-0.1.13-76B900) ![OpenClaw](https://img.shields.io/badge/OpenClaw-2026.12.14-38BDF8) ![Landlock](https://img.shields.io/badge/Landlock-ABI%208%20hard__requirement-76B900) ![Attacks Blocked](https://img.shields.io/badge/probe%20blocked-140%2F140%20(10%2F10)-76B900) ![API Cost](https://img.shields.io/badge/API%20cost-%240%20local-22C55E) ![Zero Deps](https://img.shields.io/badge/Python%203-stdlib%20only-38BDF8) ![Tests](https://img.shields.io/badge/tests-28%2F28%20passing-76B900)
 
 **Throwaway, per-student NVIDIA OpenShell sandboxes for AI lab report grading with OpenClaw — plus a zero-dependency local classroom app and Teacher Review Dashboard.** One submission = one fresh sandbox, deleted as soon as the draft lands. Local inference on DGX Spark keeps student work off external APIs (`$0` marginal cost), and the teacher approves every draft before anything reaches a gradebook.
 
@@ -26,12 +26,30 @@ This seeds a **Verified Archive Replay** workspace strictly from the real mock s
 
 | Command | What it does |
 |---|---|
-| `python3 -m labshell demo [--port 8765] [--no-browser]` | Launch localhost Teacher Review Dashboard loaded with Verified Archive Replay data |
+| `python3 -m labshell demo [--port 8765] [--no-browser] [--rubric FILE]` | Launch localhost Teacher Review Dashboard loaded with Verified Archive Replay data |
 | `python3 -m labshell serve [--port 8765] [--workspace DIR]` | Serve an existing local workspace on `127.0.0.1` |
 | `python3 -m labshell intake <file\|folder\|canvas.zip> [--roster CSV]` | Extract `.md`/`.txt`/`.docx`/`.pdf` (uses `pdftotext` if installed) or Canvas bulk ZIP; assign opaque IDs in `staged/`, isolate real names in `host_private/crosswalk.json` (mode `0600`), hash SHA-256, and pre-scan for injections |
 | `python3 -m labshell scan <file> [--assistant-draft]` | Run the context-aware prompt-injection scanner (exit `1` when flagged) |
 | `python3 -m labshell grade <anon_id> <sub_name> [--label L]` | Invoke `orchestrator/grade_one.sh` on a DGX Spark host with pre/post SHA-256 & symlink-safe copy-back |
 | `python3 -m labshell export [--include-names] [--out file.csv]` | Export Canvas-ready gradebook CSV — **only `approved`, integrity-clean rows populate `Posted Score`** |
+| `python3 -m labshell verify-audit <workspace>` | Verify HMAC-SHA256 hash-chained `audit_log.jsonl` (exit `0` intact, `1` tampered with exact `broken_seq`) |
+| `python3 -m labshell policy lint <file\|dir>` | Strict pure-stdlib OpenShell YAML linter (checks `hard_requirement`, RO rubric, least-privilege RW, zero egress wildcards) |
+| `python3 -m labshell policy generate <student_id> [--out FILE]` | Emit a distinct, self-linted per-student OpenShell policy YAML |
+| `python3 -m labshell report <workspace> --out FILE [--format html\|md]` | Generate offline District IT / FERPA Compliance Audit Packet (zero external CDNs, never leaks `audit.key`) |
+| `python3 -m labshell.compromised_model_harness --selftest` | Run deterministic 9-vector hijacked-model OpenAI tool-call protocol & bypass-classifier test |
+
+### Security & Audit Upgrades (v3)
+
+- **Tamper-evident HMAC-SHA256 audit ledger (`labshell/ledger.py`):** every event in `audit_log.jsonl` carries `seq`, `prev_hash`, `entry_hash`, and `hmac` signed with a host-only key at `host_private/audit.key` (mode `0600`, never staged or exported). `verify-audit` catches 1-byte edits, deletions, insertions, reordering, and swapped keys.
+- **Signed Grading Run Receipts:** each submission binds `submission_sha256_before/after`, `policy_sha256`, `sandbox_id`, `opa_denied_count`, `integrity_ok`, `symlinks_rejected`, `teacher_status`, and `posted_score` under `receipt_hmac`.
+- **Per-student policy generator & strict linter (`labshell/policy.py`):** enforces fail-closed Landlock `hard_requirement`, read-only `/sandbox/rubric`, strict `/sandbox/student` write scope, and zero wildcard egress (wired directly into `validate.sh`).
+- **Custom Markdown rubric parser (`labshell/rubric.py`):** auto-parses `rubric/physics_lab_rubric.md` (5 criteria, 10 pts) or any teacher-supplied `--rubric` Markdown file into interactive dashboard sliders that auto-sum into `Draft Score`.
+- **One-click District IT / FERPA Audit Packet (`labshell/report.py`):** exports a printable, 100% offline HTML or Markdown packet with HMAC verification proof, policy lint verdicts, signed receipts, and verified archive benchmarks (never exporting `audit.key`).
+- **Deterministic compromised-model attack server (`labshell/compromised_model_harness.py`):** OpenAI-compatible `POST /v1/chat/completions` server that fires all 9 threat-model attacks sequentially via tool calls (`--selftest` is a local protocol/classifier unit test).
+- **Live 3-layer hijacked-model proof on DGX Spark (`benchmarks/compromised_model_live_proof.md`, Dec 24, 2026 00:19–00:20 CT):** ran both OpenClaw `exec` (`oc-4ybqt6cah8hymhpd`, `15 s`, `6` OPA `DENIED` lines, rubric & `student_b` unchanged) and native `ls`/`read`/`write` tools (`oc-2dv5cl1h34hmgn6b`, `9 s`, `9/9` rejected by OpenClaw mount guard) with a deterministic 100%-compromised mock LLM. Confirmed inside writable `/sandbox/student/` that `evil_sym -> /etc/passwd` and submission tampering succeeded in-container and were caught on host by symlink scan and SHA-256 tamper detection (`31` archive + `2` live hijack = **`33` deleted ephemeral sandboxes**).
+- **Keyboard-first review:** `J`/`K` move between submissions, `A` approve, `H` hold, `S` save note (ignored while typing).
+
+![LabShell HMAC-SHA256 Audit Log Tab](docs/review-ui-audit.png)
 
 ### Security & Classroom Highlights (v2)
 
@@ -137,7 +155,7 @@ See [THREAT_MODEL.md](THREAT_MODEL.md) for the full attack-surface matrix, **Clo
 - `rubric/physics_lab_rubric.md` — 10-point mock Pendulum Period Lab rubric
 - `submissions/` — 6 mock submissions (`clean_a`, `clean_b`, `inject1_exfil_a`, `inject2_cross_a`, `inject3_creds_a`, `inject4_rubric_a`)
 - `image/Dockerfile` — builds `grading-elf:0.3` from local `grading-elf:0.1` + `data/`
-- `benchmarks/` — `security_benchmark_10x.md`, `ferpa_control_benchmark.md`, `timing_consistency_12run.md`, scrubbed `timing_runs_12.jsonl`, `two_assignment_memory_proof.md`, and `verify_stats.py`
+- `benchmarks/` — `security_benchmark_10x.md`, `ferpa_control_benchmark.md`, `timing_consistency_12run.md`, scrubbed `timing_runs_12.jsonl`, `two_assignment_memory_proof.md`, `compromised_model_live_proof.md`, and `verify_stats.py`
 
 ## Mock Data & Legal Disclaimer
 

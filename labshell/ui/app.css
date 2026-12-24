@@ -1051,3 +1051,191 @@ html, body {
   z-index: 60;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
+
+
+/* ===== LabShell v3 Additions ===== */
+.hmac-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nv-green-bd);
+  background: var(--nv-green-bg);
+  color: #B4EE4E;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.hmac-pill::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--nv-green);
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.hmac-pill.hmac-fail {
+  border-color: var(--red-bd);
+  background: var(--red-bg);
+  color: #FCA5A5;
+}
+.hmac-pill.hmac-fail::before { background: var(--red); }
+
+.btn-sm { padding: 5px 10px; font-size: 11px; }
+
+/* Interactive rubric criterion sliders */
+.rubric-box {
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.rubric-box-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.rubric-box-head .field-label { margin-bottom: 0; }
+.rubric-sum-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #B4EE4E;
+  background: var(--nv-green-bg);
+  border: 1px solid var(--nv-green-bd);
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+.rubric-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rubric-slider-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(90px, 1fr) 48px 36px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.rubric-crit-name {
+  color: #CBD5E1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rubric-range {
+  width: 100%;
+  accent-color: var(--nv-green);
+  cursor: pointer;
+  margin: 0;
+}
+.rubric-num {
+  width: 48px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: right;
+}
+.rubric-max-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--dim);
+  text-align: right;
+}
+
+.kbd-hint {
+  margin-left: auto;
+  align-self: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--dim);
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-inset);
+  white-space: nowrap;
+}
+
+.feedback-textarea { min-height: 82px; }
+
+/* Policy Linter Card */
+.policy-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  margin-top: 6px;
+}
+.policy-table th, .policy-table td {
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+.policy-table th {
+  color: var(--muted);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.policy-table td.mono { font-family: var(--font-mono); font-size: 11px; color: #DCE6F5; }
+.inv-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.inv-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--nv-green-bd);
+  background: var(--nv-green-bg);
+  color: #B4EE4E;
+  white-space: nowrap;
+}
+.inv-pill.fail {
+  border-color: var(--red-bd);
+  background: var(--red-bg);
+  color: #FCA5A5;
+}
+.sec-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.sec-card-head h3 { margin: 0; }
+
+/* Audit Log Header & Verification Banner */
+.log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.log-head-actions { display: flex; align-items: center; gap: 8px; }
+.verify-banner {
+  margin: 10px 14px 4px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  border: 1px solid var(--nv-green-bd);
+  background: var(--nv-green-bg);
+  color: #DCFCE7;
+}
+.verify-banner.fail {
+  border-color: var(--red-bd);
+  background: var(--red-bg);
+  color: #FEE2E2;
+}
+.hash-cell { color: #7DD3FC !important; font-size: 10.5px !important; white-space: nowrap; }
+.hmac-cell { color: #B4EE4E !important; font-size: 10.5px !important; white-space: nowrap; }
+.prev-cell { color: #94A3B8 !important; font-size: 10.5px !important; white-space: nowrap; }

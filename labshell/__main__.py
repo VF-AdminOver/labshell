@@ -1,4 +1,4 @@
-"""Command-line interface for LabShell v2 (python3 -m labshell ...)."""
+"""Command-line interface for LabShell v3 (python3 -m labshell ...)."""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +11,9 @@ from . import REPO_ROOT, __version__
 from .batch import default_workspace_dir, register_ingested_records, run_live_grade, seed_demo_workspace
 from .export import build_canvas_csv
 from .intake import IntakeStore
+from .ledger import key_path_for, ledger_path_for, verify_chain
+from .policy import generate_student_policy, lint_policy_path
+from .report import build_audit_packet
 from .safety import redact_path
 from .scanner import scan_file
 from .server import create_server
@@ -18,13 +21,19 @@ from .server import create_server
 
 def _cmd_demo(args: argparse.Namespace) -> int:
     ws = Path(args.workspace) if args.workspace else default_workspace_dir()
-    state = seed_demo_workspace(ws, repo_root=REPO_ROOT, force=not args.keep_state)
+    state = seed_demo_workspace(
+        ws,
+        repo_root=REPO_ROOT,
+        force=not args.keep_state,
+        rubric_path=args.rubric,
+    )
     srv = create_server(ws, port=args.port, host="127.0.0.1")
     port = srv.server_address[1]
     url = f"http://127.0.0.1:{port}/"
     print(f"LabShell v{__version__} — Verified Archive Replay (MOCK DATA)")
     print(f"  Workspace : {redact_path(str(ws))}")
     print(f"  Items     : {len(state['items'])} real repo submissions & benchmark traces")
+    print(f"  Rubric    : {state.get('rubric', {}).get('title', 'default')}")
     print(f"  Dashboard : {url}")
     print("  Press Ctrl+C to stop.")
     if not args.no_browser:
@@ -106,10 +115,56 @@ def _cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_verify_audit(args: argparse.Namespace) -> int:
+    ws = Path(args.workspace) if args.workspace else default_workspace_dir()
+    verdict = verify_chain(ledger_path_for(ws), key_path_for(ws))
+    print(json.dumps(verdict, indent=2))
+    return 0 if verdict.get("ok") else 1
+
+
+def _cmd_policy_lint(args: argparse.Namespace) -> int:
+    allowed = tuple(args.model_host) if args.model_host else None
+    result = lint_policy_path(args.path, allowed_hosts=allowed)
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("ok") else 1
+
+
+def _cmd_policy_generate(args: argparse.Namespace) -> int:
+    yaml_text = generate_student_policy(
+        args.student_id,
+        model_host=args.model_host,
+        model_port=args.model_port,
+        use_student_subdir=args.per_student_subdir,
+    )
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(yaml_text, encoding="utf-8")
+        print(f"Wrote {redact_path(str(out_path))} (self-lint PASS)")
+    else:
+        sys.stdout.write(yaml_text)
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    ws = Path(args.workspace) if args.workspace else default_workspace_dir()
+    if not (ws / "state.json").exists():
+        seed_demo_workspace(ws, repo_root=REPO_ROOT)
+    content, meta = build_audit_packet(ws, fmt=args.format, repo_root=REPO_ROOT)
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(content, encoding="utf-8")
+        print(json.dumps({"wrote": redact_path(str(out_path)), **meta}, indent=2))
+    else:
+        sys.stdout.write(content)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m labshell",
-        description="LabShell v2: local classroom grading wrapper with OpenShell sandbox isolation.",
+        description="LabShell v3: local classroom grading wrapper with OpenShell sandbox isolation.",
     )
     parser.add_argument("--version", action="version", version=f"labshell {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -118,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     p_demo.add_argument("--port", type=int, default=8765)
     p_demo.add_argument("--no-browser", action="store_true")
     p_demo.add_argument("--keep-state", action="store_true")
+    p_demo.add_argument("--rubric", default=None, help="Optional custom Markdown rubric file")
     p_demo.add_argument("--workspace", default=None)
     p_demo.set_defaults(func=_cmd_demo)
 
@@ -153,6 +209,32 @@ def main(argv: list[str] | None = None) -> int:
     p_export.add_argument("--out", default=None)
     p_export.add_argument("--workspace", default=None)
     p_export.set_defaults(func=_cmd_export)
+
+    p_verify = sub.add_parser("verify-audit", help="Verify HMAC-SHA256 hash chain of workspace audit_log.jsonl")
+    p_verify.add_argument("workspace")
+    p_verify.set_defaults(func=_cmd_verify_audit)
+
+    p_pol = sub.add_parser("policy", help="Lint or generate least-privilege OpenShell YAML policies")
+    pol_sub = p_pol.add_subparsers(dest="policy_command", required=True)
+
+    p_pol_lint = pol_sub.add_parser("lint", help="Lint one or more OpenShell YAML policy files")
+    p_pol_lint.add_argument("path")
+    p_pol_lint.add_argument("--model-host", action="append", default=None, help="Allowed egress model host (repeatable)")
+    p_pol_lint.set_defaults(func=_cmd_policy_lint)
+
+    p_pol_gen = pol_sub.add_parser("generate", help="Generate a least-privilege per-student OpenShell YAML policy")
+    p_pol_gen.add_argument("student_id")
+    p_pol_gen.add_argument("--out", default=None)
+    p_pol_gen.add_argument("--model-host", default="host.openshell.internal")
+    p_pol_gen.add_argument("--model-port", type=int, default=18140)
+    p_pol_gen.add_argument("--per-student-subdir", action="store_true")
+    p_pol_gen.set_defaults(func=_cmd_policy_generate)
+
+    p_rep = sub.add_parser("report", help="Generate offline District IT / FERPA Compliance Audit Packet (HTML or Markdown)")
+    p_rep.add_argument("workspace")
+    p_rep.add_argument("--out", default=None)
+    p_rep.add_argument("--format", default="html", choices=["html", "md"])
+    p_rep.set_defaults(func=_cmd_report)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

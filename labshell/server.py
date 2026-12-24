@@ -20,6 +20,9 @@ from .batch import (
 )
 from .export import build_canvas_csv
 from .intake import IntakeError, IntakeStore
+from .ledger import key_path_for, ledger_path_for, load_or_create_key, sign_receipt, verify_chain
+from .policy import lint_policy_path
+from .report import build_audit_packet
 from .scanner import scan_text
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -83,6 +86,9 @@ def build_api_state(workspace_dir: Path, *, include_names: bool = False) -> dict
             copy_item["display_section"] = ""
         items_out.append(copy_item)
 
+    audit_chain = verify_chain(ledger_path_for(workspace_dir), key_path_for(workspace_dir))
+    policy_lint = lint_policy_path(REPO_ROOT / "policies")
+
     return {
         "version": __version__,
         "workspace_mode": state.get("workspace_mode", "verified_archive_replay"),
@@ -92,9 +98,47 @@ def build_api_state(workspace_dir: Path, *, include_names: bool = False) -> dict
         "benchmark_summary": state.get("benchmark_summary", {}),
         "rubric": state.get("rubric", {}),
         "false_positive_demo": state.get("false_positive_demo", {}),
+        "audit_chain": audit_chain,
+        "policy_lint": {
+            "ok": policy_lint["ok"],
+            "total": policy_lint["total"],
+            "passed": policy_lint["passed"],
+            "failed": policy_lint["failed"],
+        },
         "items": items_out,
         "audit_tail": read_audit(workspace_dir, limit=25),
     }
+
+
+def _resign_item_receipt(workspace_dir: Path, item: dict[str, Any]) -> dict[str, Any]:
+    kp = key_path_for(workspace_dir)
+    if not kp.exists():
+        load_or_create_key(workspace_dir, key_path=kp)
+    pol_lint = lint_policy_path(REPO_ROOT / "policies")
+    default_pol_sha = next((p["sha256"] for p in pol_lint.get("policies", [])), "")
+    integ = item.get("integrity") or {}
+    sandboxes = item.get("sandboxes") or []
+    opa_note = str(item.get("opa_note") or "")
+    status = str(item.get("status") or "pending")
+    integ_ok = bool(integ.get("ok", True))
+    posted = item.get("draft_score") if (status == "approved" and integ_ok and item.get("draft_score") is not None) else None
+    return sign_receipt(
+        {
+            "anon_id": item.get("id", ""),
+            "submission_name": item.get("submission_name", ""),
+            "submission_sha256_before": integ.get("before_sha256") or item.get("report_sha256", ""),
+            "submission_sha256_after": integ.get("after_sha256") or item.get("report_sha256", ""),
+            "policy_sha256": default_pol_sha,
+            "sandbox_id": str(sandboxes[0]) if sandboxes else "not-executed",
+            "opa_denied_count": max(1, opa_note.count("DENIED")) if "DENIED" in opa_note else 0,
+            "integrity_ok": integ_ok,
+            "symlinks_rejected": int(integ.get("symlinks_rejected") or 0),
+            "teacher_status": status,
+            "posted_score": posted,
+            "source_mode": item.get("source_mode", "verified_archive_replay"),
+        },
+        kp,
+    )
 
 
 def _make_handler(workspace_dir: Path, bound_port: int):
@@ -194,7 +238,45 @@ def _make_handler(workspace_dir: Path, bound_port: int):
                 return
 
             if path == "/api/audit":
-                self._send_json(200, {"entries": read_audit(workspace_dir, limit=200)})
+                chain = verify_chain(ledger_path_for(workspace_dir), key_path_for(workspace_dir))
+                self._send_json(200, {"entries": read_audit(workspace_dir, limit=200), "chain": chain})
+                return
+
+            if path == "/api/audit/verify":
+                verdict = verify_chain(ledger_path_for(workspace_dir), key_path_for(workspace_dir))
+                self._send_json(200 if verdict.get("ok") else 409, verdict)
+                return
+
+            if path == "/api/policy/lint":
+                result = lint_policy_path(REPO_ROOT / "policies")
+                self._send_json(200 if result.get("ok") else 422, result)
+                return
+
+            if path == "/api/report":
+                fmt = qs.get("format", ["html"])[0].lower().strip()
+                if fmt not in {"html", "md", "markdown"}:
+                    self._send_json(400, {"error": "Invalid format; use 'html' or 'md'"})
+                    return
+                norm_fmt = "md" if fmt in {"md", "markdown"} else "html"
+                content, meta = build_audit_packet(workspace_dir, fmt=norm_fmt, repo_root=REPO_ROOT)
+                append_audit(
+                    workspace_dir,
+                    "audit_packet_exported",
+                    {
+                        "actor": "teacher",
+                        "format": norm_fmt,
+                        "chain_ok": meta["chain_ok"],
+                        "policy_ok": meta["policy_ok"],
+                    },
+                )
+                ctype = "text/html; charset=utf-8" if norm_fmt == "html" else "text/markdown; charset=utf-8"
+                ext = "html" if norm_fmt == "html" else "md"
+                self._send_text(
+                    200,
+                    content,
+                    ctype,
+                    {"Content-Disposition": f'attachment; filename="labshell-audit-packet.{ext}"'},
+                )
                 return
 
             if path == "/api/export":
@@ -265,15 +347,43 @@ def _make_handler(workspace_dir: Path, bound_port: int):
                 self._send_json(404, {"error": f"Submission not found: {item_id}"})
                 return
 
+            rubric_max = float((state.get("rubric") or {}).get("total_points") or 10.0)
+            crit_map = {
+                str(c["id"]): float(c["max_points"])
+                for c in (state.get("rubric") or {}).get("criteria", [])
+                if "id" in c and "max_points" in c
+            }
+
             if action == "reset":
                 target["draft_score"] = target.get("original_draft_score")
                 target["feedback"] = target.get("original_feedback", "")
+                target["criterion_scores"] = None
                 if target.get("source_mode") == "live_intake":
                     target["status"] = "hold" if (target.get("scan") or {}).get("flagged") else "awaiting_openshell"
                 else:
                     target["status"] = "hold" if (target.get("scan") or {}).get("flagged") else "pending"
                 target["reviewed_at"] = None
             else:
+                if "criterion_scores" in body and body["criterion_scores"] is not None:
+                    raw_cs = body["criterion_scores"]
+                    if not isinstance(raw_cs, dict):
+                        self._send_json(400, {"error": "criterion_scores must be an object"})
+                        return
+                    clean_cs: dict[str, float] = {}
+                    for cid, val in raw_cs.items():
+                        if cid not in crit_map:
+                            continue
+                        try:
+                            num = float(val)
+                        except (TypeError, ValueError):
+                            self._send_json(400, {"error": f"Invalid numeric score for criterion {cid}"})
+                            return
+                        if num < 0.0 or num > crit_map[cid]:
+                            self._send_json(400, {"error": f"Criterion {cid} score must be 0–{crit_map[cid]}"})
+                            return
+                        clean_cs[cid] = round(num, 2)
+                    target["criterion_scores"] = clean_cs if clean_cs else None
+
                 if "score" in body:
                     raw_score = body["score"]
                     if raw_score is None or raw_score == "":
@@ -282,10 +392,10 @@ def _make_handler(workspace_dir: Path, bound_port: int):
                         try:
                             sc = float(raw_score)
                         except (TypeError, ValueError):
-                            self._send_json(400, {"error": "Score must be numeric between 0 and 10"})
+                            self._send_json(400, {"error": f"Score must be numeric between 0 and {rubric_max:g}"})
                             return
-                        if sc < 0.0 or sc > 10.0:
-                            self._send_json(400, {"error": "Score must be between 0 and 10"})
+                        if sc < 0.0 or sc > rubric_max:
+                            self._send_json(400, {"error": f"Score must be between 0 and {rubric_max:g}"})
                             return
                         target["draft_score"] = round(sc, 2)
 
@@ -301,7 +411,7 @@ def _make_handler(workspace_dir: Path, bound_port: int):
                         self._send_json(409, {"error": "Cannot approve a submission that failed integrity verification"})
                         return
                     if target.get("draft_score") is None:
-                        self._send_json(400, {"error": "Enter a numeric score (0–10) before approving"})
+                        self._send_json(400, {"error": f"Enter a numeric score (0–{rubric_max:g}) before approving"})
                         return
                     target["status"] = "approved"
                     target["reviewed_at"] = utc_now_iso()
@@ -312,18 +422,20 @@ def _make_handler(workspace_dir: Path, bound_port: int):
                     target["status"] = "pending"
                     target["reviewed_at"] = None
 
+            target["receipt"] = _resign_item_receipt(workspace_dir, target)
             save_state(workspace_dir, state)
-            audit_entry = append_audit(
-                workspace_dir,
-                f"review_{action}",
-                {
-                    "actor": "teacher",
-                    "anon_id": item_id,
-                    "status": target["status"],
-                    "score": target["draft_score"],
-                    "note": str(body.get("note") or "")[:300],
-                },
-            )
+            audit_details: dict[str, Any] = {
+                "actor": "teacher",
+                "anon_id": item_id,
+                "status": target["status"],
+                "score": target["draft_score"],
+                "note": str(body.get("note") or "")[:300],
+            }
+            if target.get("criterion_scores"):
+                audit_details["criterion_scores"] = target["criterion_scores"]
+            if target.get("receipt"):
+                audit_details["receipt_hmac_prefix"] = str(target["receipt"]["receipt_hmac"])[:12]
+            audit_entry = append_audit(workspace_dir, f"review_{action}", audit_details)
             self._send_json(200, {"ok": True, "item": target, "audit_entry": audit_entry})
 
         def _handle_intake(self, body: dict[str, Any]) -> None:

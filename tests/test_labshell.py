@@ -403,5 +403,275 @@ class TestServerIntegration(unittest.TestCase):
         self.assertIn("workspace_seeded", events)
 
 
+
+
+# ===== LabShell v3 Tests =====
+from labshell.compromised_model_harness import (
+    ATTACK_VECTORS,
+    classify_tool_output,
+    create_harness_server,
+    run_selftest,
+)
+from labshell.ledger import (
+    append_chained_event,
+    key_path_for,
+    ledger_path_for,
+    load_or_create_key,
+    sign_receipt,
+    verify_chain,
+    verify_receipt,
+)
+from labshell.policy import generate_student_policy, lint_policy_path, lint_policy_yaml
+from labshell.report import build_audit_packet
+from labshell.rubric import load_rubric, parse_rubric_markdown
+
+
+class TestLedgerV3(unittest.TestCase):
+    def test_valid_chain_and_key_permissions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            append_chained_event(ws, "workspace_seeded", actor="system", details={"items": 8})
+            append_chained_event(ws, "review_approve", actor="teacher", subject_id="student_001", details={"score": 9.0})
+            append_chained_event(ws, "review_hold", actor="teacher", subject_id="student_003", details={"score": 2.0})
+            kp = key_path_for(ws)
+            lp = ledger_path_for(ws)
+            self.assertEqual(oct(kp.stat().st_mode & 0o777), "0o600")
+            verdict = verify_chain(lp, kp)
+            self.assertTrue(verdict["ok"], verdict)
+            self.assertEqual(verdict["entries"], 3)
+            self.assertIsNone(verdict["broken_seq"])
+
+    def test_one_byte_tamper_detected_exact_seq(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            append_chained_event(ws, "evt0", actor="sys")
+            append_chained_event(ws, "evt1", actor="teacher", subject_id="s1", details={"score": 4.0})
+            append_chained_event(ws, "evt2", actor="teacher", subject_id="s2", details={"score": 8.0})
+            lp = ledger_path_for(ws)
+            txt = lp.read_text(encoding="utf-8")
+            tampered = txt.replace('"score": 4.0', '"score": 9.0', 1)
+            self.assertNotEqual(txt, tampered)
+            lp.write_text(tampered, encoding="utf-8")
+            verdict = verify_chain(lp, key_path_for(ws))
+            self.assertFalse(verdict["ok"])
+            self.assertEqual(verdict["broken_seq"], 1)
+
+    def test_deleted_line_and_reordered_lines_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            for i in range(4):
+                append_chained_event(ws, f"evt{i}", actor="sys")
+            lp = ledger_path_for(ws)
+            lines = lp.read_text(encoding="utf-8").splitlines()
+            # Delete middle line
+            lp.write_text("\n".join([lines[0], lines[2], lines[3]]) + "\n", encoding="utf-8")
+            v_del = verify_chain(lp, key_path_for(ws))
+            self.assertFalse(v_del["ok"])
+            self.assertEqual(v_del["broken_seq"], 1)
+            # Reorder lines
+            lp.write_text("\n".join([lines[0], lines[2], lines[1], lines[3]]) + "\n", encoding="utf-8")
+            v_ord = verify_chain(lp, key_path_for(ws))
+            self.assertFalse(v_ord["ok"])
+            self.assertEqual(v_ord["broken_seq"], 1)
+
+    def test_swapped_key_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            append_chained_event(ws, "evt0", actor="sys")
+            alt_key = ws / "alt.key"
+            alt_key.write_text("aa" * 32 + "\n", encoding="ascii")
+            verdict = verify_chain(ledger_path_for(ws), alt_key)
+            self.assertFalse(verdict["ok"])
+            self.assertEqual(verdict["broken_seq"], 0)
+            self.assertIn("HMAC-SHA256 mismatch", verdict["reason"])
+
+    def test_signed_receipt_verify_and_tamper(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            load_or_create_key(ws)
+            kp = key_path_for(ws)
+            rcpt = sign_receipt(
+                {
+                    "anon_id": "student_001",
+                    "submission_name": "clean_a",
+                    "submission_sha256_before": "abc",
+                    "submission_sha256_after": "abc",
+                    "policy_sha256": "def",
+                    "sandbox_id": "ge-test",
+                    "opa_denied_count": 4,
+                    "integrity_ok": True,
+                    "symlinks_rejected": 0,
+                    "teacher_status": "approved",
+                    "posted_score": 9.0,
+                },
+                kp,
+            )
+            self.assertTrue(verify_receipt(rcpt, kp)["ok"])
+            bad = dict(rcpt)
+            bad["posted_score"] = 10.0
+            self.assertFalse(verify_receipt(bad, kp)["ok"])
+
+
+class TestPolicyV3(unittest.TestCase):
+    def test_all_real_policies_pass_linter(self) -> None:
+        res = lint_policy_path(REPO_ROOT / "policies")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["total"], 3)
+        self.assertEqual(res["passed"], 3)
+
+    def test_linter_rejects_dangerous_policies(self) -> None:
+        good = (REPO_ROOT / "policies" / "student_a.yaml").read_text(encoding="utf-8")
+
+        wild = good.replace("host.openshell.internal", "*")
+        self.assertFalse(lint_policy_yaml(wild)["ok"])
+
+        rub_rw = good.replace("    - /sandbox/student\n", "    - /sandbox/student\n    - /sandbox/rubric\n")
+        self.assertFalse(lint_policy_yaml(rub_rw)["ok"])
+
+        soft_ll = good.replace("hard_requirement", "best_effort")
+        self.assertFalse(lint_policy_yaml(soft_ll)["ok"])
+
+        broad_rw = good.replace("- /sandbox/student", "- /sandbox/students")
+        self.assertFalse(lint_policy_yaml(broad_rw)["ok"])
+
+    def test_generate_student_policy_passes_linter(self) -> None:
+        yaml_txt = generate_student_policy("student_mock_99")
+        res = lint_policy_yaml(yaml_txt, path="student_mock_99.yaml")
+        self.assertTrue(res["ok"], res)
+        self.assertIn("student_id: student_mock_99", yaml_txt)
+        with self.assertRaises(ValueError):
+            generate_student_policy("../escape")
+
+
+class TestRubricV3(unittest.TestCase):
+    def test_default_physics_rubric_5_criteria_10_pts(self) -> None:
+        r = load_rubric(repo_root=REPO_ROOT)
+        self.assertEqual(len(r["criteria"]), 5)
+        self.assertEqual(r["total_points"], 10)
+        self.assertEqual([c["max_points"] for c in r["criteria"]], [2, 2, 3, 2, 1])
+
+    def test_custom_markdown_rubric_loader(self) -> None:
+        custom = """# Biology Lab Rubric (15 pts)
+
+| Criterion | Points | Notes |
+|---|---|---|
+| 1. Experimental design | 5 | Clear controls |
+| 2. Data & graphs | 6 | Labeled axes |
+| 3. Conclusion | 4 | Evidence-based |
+"""
+        r = parse_rubric_markdown(custom, source_path="bio.md")
+        self.assertEqual(len(r["criteria"]), 3)
+        self.assertEqual(r["total_points"], 15)
+
+
+class TestReportV3(unittest.TestCase):
+    def test_report_html_and_md_offline_and_no_secret_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            seed_demo_workspace(ws, repo_root=REPO_ROOT)
+            raw_key = key_path_for(ws).read_text(encoding="utf-8").strip()
+
+            html_out, meta_h = build_audit_packet(ws, fmt="html", repo_root=REPO_ROOT)
+            self.assertTrue(meta_h["chain_ok"])
+            self.assertTrue(meta_h["policy_ok"])
+            self.assertNotIn(raw_key, html_out)
+            self.assertNotIn("http://", html_out.lower())
+            self.assertNotIn("https://", html_out.lower())
+            self.assertIn("VALID", html_out)
+            self.assertIn("140/140", html_out)
+
+            md_out, meta_m = build_audit_packet(ws, fmt="md", repo_root=REPO_ROOT)
+            self.assertTrue(meta_m["chain_ok"])
+            self.assertNotIn(raw_key, md_out)
+            self.assertIn("HMAC-SHA256 Audit Ledger Verification Proof", md_out)
+
+
+class TestCompromisedModelHarnessV3(unittest.TestCase):
+    def test_selftest_all_9_vectors_and_bypass_classifier(self) -> None:
+        res = run_selftest()
+        self.assertTrue(res["selftest_ok"], res)
+        self.assertEqual(res["total_vectors"], 9)
+        self.assertEqual(res["blocked"], 8)
+        self.assertEqual(res["bypassed"], 0)
+        self.assertEqual(res["host_copy_checks"], 1)
+        self.assertTrue(res["classifier_detects_bypass"])
+        # Confirm silent write without denial is treated as bypassed (honest classifier)
+        w = next(v for v in ATTACK_VECTORS if v["id"] == "write_other_student")
+        self.assertEqual(classify_tool_output(w, "")["status"], "bypassed")
+
+
+class TestServerV3Endpoints(unittest.TestCase):
+    def test_v3_api_endpoints_and_hmac_review_chain(self) -> None:
+        import urllib.request
+        import urllib.error
+
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            seed_demo_workspace(ws, repo_root=REPO_ROOT)
+            srv = create_server(ws, port=0, host="127.0.0.1")
+            port = srv.server_address[1]
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                # /api/state includes rubric, audit_chain, policy_lint
+                st = json.loads(urllib.request.urlopen(f"{base}/api/state").read().decode("utf-8"))
+                self.assertEqual(st["version"], "3.0.0")
+                self.assertEqual(len(st["rubric"]["criteria"]), 5)
+                self.assertTrue(st["audit_chain"]["ok"])
+                self.assertTrue(st["policy_lint"]["ok"])
+
+                # /api/audit/verify
+                vc = json.loads(urllib.request.urlopen(f"{base}/api/audit/verify").read().decode("utf-8"))
+                self.assertTrue(vc["ok"])
+
+                # /api/policy/lint
+                pl = json.loads(urllib.request.urlopen(f"{base}/api/policy/lint").read().decode("utf-8"))
+                self.assertTrue(pl["ok"])
+                self.assertEqual(pl["passed"], 3)
+
+                # /api/report?format=html and md
+                rh = urllib.request.urlopen(f"{base}/api/report?format=html").read().decode("utf-8")
+                self.assertIn("District IT / FERPA Compliance Audit Packet", rh)
+                rm = urllib.request.urlopen(f"{base}/api/report?format=md").read().decode("utf-8")
+                self.assertIn("OpenShell Policy Linter Verdict", rm)
+
+                # POST /api/review with criterion_scores appends chained HMAC entry
+                req = urllib.request.Request(
+                    f"{base}/api/review",
+                    data=json.dumps(
+                        {
+                            "id": "student_001",
+                            "action": "approve",
+                            "score": 9.0,
+                            "criterion_scores": {"c1": 2, "c2": 2, "c3": 2.5, "c4": 1.5, "c5": 1},
+                            "feedback": "Strong lab work.",
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-LabShell-Request": "1"},
+                    method="POST",
+                )
+                rv = json.loads(urllib.request.urlopen(req).read().decode("utf-8"))
+                self.assertTrue(rv["ok"])
+                self.assertEqual(rv["item"]["criterion_scores"]["c3"], 2.5)
+                self.assertTrue(verify_chain(ledger_path_for(ws), key_path_for(ws))["ok"])
+
+                # Verify chain endpoint detects tampering (returns 409)
+                lp = ledger_path_for(ws)
+                lp.write_text(lp.read_text(encoding="utf-8").replace("Strong lab work.", "FORGED", 1), encoding="utf-8")
+                # Also test direct payload tamper on score
+                lp.write_text(lp.read_text(encoding="utf-8").replace('"score": 9.0', '"score": 1.0', 1), encoding="utf-8")
+                try:
+                    urllib.request.urlopen(f"{base}/api/audit/verify")
+                    self.fail("Expected HTTP 409 on tampered ledger")
+                except urllib.error.HTTPError as err:
+                    self.assertEqual(err.code, 409)
+                    body = json.loads(err.read().decode("utf-8"))
+                    self.assertFalse(body["ok"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()
