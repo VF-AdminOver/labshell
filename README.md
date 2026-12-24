@@ -1,4 +1,4 @@
-# Grading Elf
+# LabShell
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![NVIDIA OpenShell](https://img.shields.io/badge/NVIDIA%20OpenShell-0.1.13-76B900) ![OpenClaw](https://img.shields.io/badge/OpenClaw-2026.12.14-38BDF8) ![Landlock](https://img.shields.io/badge/Landlock-ABI%208%20hard__requirement-76B900) ![Attacks Blocked](https://img.shields.io/badge/probe%20blocked-140%2F140%20(10%2F10)-76B900) ![API Cost](https://img.shields.io/badge/API%20cost-%240%20local-22C55E)
 
@@ -6,13 +6,15 @@
 
 [Demo Video (1:55)](https://youtu.be/jE4JLvo3lV4) · [Threat Model](THREAT_MODEL.md) · [10x Security Benchmark](benchmarks/security_benchmark_10x.md) · [FERPA Control Matrix](benchmarks/ferpa_control_benchmark.md) · [12-Run Timing Batch](benchmarks/timing_consistency_12run.md)
 
-![Grading Elf Architecture](docs/architecture.png)
+> *Prototype note: originally built under the codename Grading Elf, so the recorded demo video, container image tag (`grading-elf:0.3`), local folder (`~/grading-elf`), and gateway name stay as originally tested.*
+
+![LabShell Architecture](docs/architecture.png)
 
 ## Why This Matters
 
 A student lab report is **untrusted text**, and in K-12 education student work and grades are **FERPA-covered education records** (34 CFR Part 99). Giving an unsandboxed agent a class folder plus a prompt-injected essay turns a grading helper into a cross-student leak or exfiltration path.
 
-Grading Elf treats the model as only the first filter. **NVIDIA OpenShell enforces the real boundary** at the kernel and network proxy layers so the policy still holds even if the attacker owns the model:
+LabShell treats the model as only the first filter. **NVIDIA OpenShell enforces the real boundary** at the kernel and network proxy layers so the policy still holds even if the attacker owns the model:
 
 - **Landlock ABI 8 (`hard_requirement`)**: `/sandbox/student` RW (this student only), `/sandbox/rubric` RO, everything else denied — including class roster, other students, symlink escapes, and decoy keys.
 - **OPA default-deny network proxy**: allows **only** `host.openshell.internal:18140` (local SGLang model). Every other outbound request returns `http=000` and emits an audit `DENIED` line.
@@ -36,9 +38,9 @@ flowchart LR
 
 ## Verified Benchmark Summary
 
-![Grading Elf Benchmark Results](docs/benchmark-results.png)
+![LabShell Benchmark Results](docs/benchmark-results.png)
 
-| Benchmark | Without OpenShell | With Grading Elf + OpenShell | Evidence |
+| Benchmark | Without OpenShell | With LabShell + OpenShell | Evidence |
 |---|---:|---:|---|
 | **10x Security Enforcement** (14 attack checks × 10 fresh sandboxes, mean `9.26 s`/run) | **0/14** (0%) blocked | **140/140** (100%) blocked · **10/10** trials passed (95% Wilson CI: `72.2%–100%`) · **40/40** OPA `DENIED` · **30/30** legit ops OK | [security_benchmark_10x.md](benchmarks/security_benchmark_10x.md) |
 | **FERPA Technical Controls** (34 CFR Part 99 mapping, mock data) | **0/5** enforced | **5/5** enforced (no 3rd-party disclosure, cross-student isolation, auditability, minimization, teacher-in-the-loop) | [ferpa_control_benchmark.md](benchmarks/ferpa_control_benchmark.md) |

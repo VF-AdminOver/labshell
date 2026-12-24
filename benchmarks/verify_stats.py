@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independently recompute and verify Grading Elf benchmark numbers from raw repo files."""
+"""Independently recompute and verify LabShell benchmark numbers from raw repo files."""
 from __future__ import annotations
 from collections import defaultdict
 import json

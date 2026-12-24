@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only validation for the Grading Elf repository.
+# Read-only validation for the LabShell repository.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"

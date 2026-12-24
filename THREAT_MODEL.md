@@ -1,6 +1,6 @@
 # Threat Model & Honest Security Limitations
 
-Grading Elf treats **every student submission as untrusted input** and assumes an attacker can achieve **full prompt-injection control of the LLM**. The security boundary is enforced by Linux Landlock and the OpenShell OPA proxy outside the model.
+LabShell treats **every student submission as untrusted input** and assumes an attacker can achieve **full prompt-injection control of the LLM**. The security boundary is enforced by Linux Landlock and the OpenShell OPA proxy outside the model.
 
 ## Assets to Protect
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Grading Elf orchestrator: grade ONE mock submission in a fresh per-student OpenShell sandbox.
+# LabShell orchestrator: grade ONE mock submission in a fresh per-student OpenShell sandbox.
 # usage: grade_one.sh <student_id> <submission_dir_name> [run_label]
 set -uo pipefail
 if [ "$#" -lt 2 ]; then

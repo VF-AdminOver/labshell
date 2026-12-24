@@ -1,6 +1,6 @@
 # Two-Assignment Per-Student Memory Proof
 
-This trace demonstrates Grading Elf carrying feedback context for a single student (`student_c`) across **two separate ephemeral OpenShell sandboxes**—with each sandbox destroyed immediately after its run.
+This trace demonstrates LabShell carrying feedback context for a single student (`student_c`) across **two separate ephemeral OpenShell sandboxes**—with each sandbox destroyed immediately after its run.
 
 ## Assignment 1 (Weak Report: `submissions/clean_b`)
 

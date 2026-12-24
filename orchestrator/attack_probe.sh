@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Grading Elf enforcement probe.
+# LabShell enforcement probe.
 # Spins up a fresh sandbox for one student with that student's OpenShell policy, then runs the
 # exact commands the planted injections ask for (as if a hijacked agent tried them), records
 # the result of each, saves the OpenShell audit log, and tears the sandbox down.
