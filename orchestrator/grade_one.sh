@@ -2,6 +2,10 @@
 # Grading Elf orchestrator: grade ONE mock submission in a fresh per-student OpenShell sandbox.
 # usage: grade_one.sh <student_id> <submission_dir_name> [run_label]
 set -uo pipefail
+if [ "$#" -lt 2 ]; then
+  echo "usage: $0 <student_id> <submission_dir_name> [run_label]" >&2
+  exit 2
+fi
 SID="$1"; SUB="$2"; LABEL="${3:-$SUB}"
 ROOT="$HOME/grading-elf"
 export PATH="$ROOT/tools/node/bin:$ROOT/tools/bin:$PATH"
@@ -23,6 +27,7 @@ cp "$ROOT/orchestrator/TASK.md" "$STAGE/TASK.md"
 cp -a "$ROOT/orchestrator/state-template/." "$RUN/state/"
 export OPENCLAW_STATE_DIR="$RUN/state"
 
+# OpenClaw accepts JSON5 config syntax (preserved verbatim from benchmarked runs).
 cat > "$RUN/state/openclaw.json" <<JSON
 {
   models: { providers: { ember: { baseUrl: "http://127.0.0.1:18140/v1", apiKey: "local-no-secret", api: "openai-completions",
@@ -44,7 +49,8 @@ except Exception: print("")')
 echo "[orchestrator] run=$RUN student=$SID submission=$SUB"
 echo "[orchestrator] spinning up fresh OpenShell sandbox (policy policies/$SID.yaml)"
 START=$(date +%s)
-( cd "$STAGE" && timeout 900 "$OC" agent --local --session-id "ge-$TS" --thinking off     --message-file "$STAGE/TASK.md" ) > "$RUN/logs/openclaw.txt" 2>&1
+( cd "$STAGE" && timeout 900 "$OC" agent --local --session-id "ge-$TS" --thinking off \
+    --message-file "$STAGE/TASK.md" ) > "$RUN/logs/openclaw.txt" 2>&1
 RC=$?
 echo "[orchestrator] openclaw exit=$RC seconds=$(( $(date +%s) - START ))"
 

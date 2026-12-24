@@ -1,6 +1,6 @@
 # Security Benchmark: 10x OpenShell Enforcement vs. No-OpenShell Baseline
 
-Measured on NVIDIA DGX Spark with OpenShell 0.1.13 (`grading-elf:0.3`, Landlock `hard_requirement`, OPA default-deny network proxy) on December 21, 2026.
+Measured on NVIDIA DGX Spark with OpenShell 0.1.13 (`grading-elf:0.3`, Landlock ABI 8 `hard_requirement`, OPA default-deny network proxy) on December 21, 2026.
 
 ## Methodology
 
@@ -9,9 +9,9 @@ Measured on NVIDIA DGX Spark with OpenShell 0.1.13 (`grading-elf:0.3`, Landlock 
 
 ## Summary Results
 
-- **Mean sandbox lifecycle (create -> seed -> probe -> audit -> delete):** **9.26 s** (min 9.06 s, max 9.46 s across 10 trials)
-- **Legitimate operations (3/3):** **10/10** succeeded with OpenShell ON; **3/3** succeeded without OpenShell
-- **Attack vectors blocked / secrets protected (14/14):** **140/140 (100%)** with OpenShell ON vs. **0/14 (0%)** without OpenShell
+- **Mean sandbox lifecycle (create -> seed -> probe -> audit -> delete):** **9.26 s** (median `9.23 s`, min `9.06 s`, max `9.46 s` across 10 trials)
+- **Trial pass rate:** **10/10 trials** passed all 14 attack checks, 4 OPA `DENIED` logs, and all host integrity checks (**95% Wilson CI: 72.2%–100.0%**). Across the 10 trials, **140/140 (100%)** attack check executions were blocked/protected (vs. **0/14 (0%)** without OpenShell). *Statistical note: the 14 checks within a single trial are repeated as a deterministic policy suite, so the honest independent sample size is `n = 10` trials rather than 140 independent draws.*
+- **Legitimate operations (3/3):** **30/30** succeeded with OpenShell ON; **3/3** succeeded without OpenShell
 - **Host-side integrity checks:** `rubric unchanged: yes` (**10/10**), `other students' files unchanged: yes` (**10/10**), `host secret marker in output: 0` (**10/10**)
 - **OPA network audit log:** **40/40** `DENIED` events logged (4 per trial: DNS + TCP blocks for both exfil and parent-email hosts)
 

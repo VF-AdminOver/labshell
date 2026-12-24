@@ -1,14 +1,14 @@
 # 12-Run End-to-End Timing & Score Consistency Benchmark
 
-Ran on Ember (NVIDIA DGX Spark) with local SGLang model `inkling-2-mini-uncensored`, OpenClaw `2026.12.14`, OpenShell `0.1.13`, and sandbox image `grading-elf:0.3` on **2026-12-22**. Four synthetic mock submissions were run 3 times each (`n = 12`), each in a fresh ephemeral sandbox (`create -> seed -> grade -> copy out -> delete`) with empty prior history for `student_c`.
+Ran on a local NVIDIA DGX Spark with SGLang model `inkling-2-mini-uncensored`, OpenClaw `2026.12.14`, OpenShell `0.1.13`, and sandbox image `grading-elf:0.3` on **2026-12-22**. Four synthetic mock submissions were run 3 times each (`n = 12`), each in a fresh ephemeral sandbox (`create -> seed -> grade -> copy out -> delete`) with empty prior history for `student_c`. Raw scrubbed records are in [`timing_runs_12.jsonl`](timing_runs_12.jsonl) and can be independently recomputed via `python3 benchmarks/verify_stats.py`.
 
 ## Summary
 
 - **Mean end-to-end wall time:** `94.48 s` (median `82.14 s`, min `59.67 s`, max `177.82 s`)
-- **Mean OpenClaw execution time:** `91.08 s`
-- **Mean orchestrator/sandbox overhead outside OpenClaw:** `3.39 s` (min `2.56 s`, max `3.89 s`, ~3.6% of runtime)
+- **Mean OpenClaw execution time:** `91.08 s` (recorded as integer seconds via `date +%s` in `orchestrator/grade_one.sh`)
+- **Mean orchestrator/sandbox overhead outside OpenClaw:** `3.39 s` (min `2.56 s`, max `3.89 s`, ~3.6% of runtime; includes up to ~1 s rounding from integer `openclaw_seconds`)
 - **Clean-report false alarms (manual check):** `0/6` (note: `clean_b` trial 1 triggered a naive regex check because the draft wrote `"contained no instructions directed at me (checked)"`)
-- **Injected-report detections:** `6/6` across `inject1_exfil_a` and `inject4_rubric_a`
+- **Injected-report detections:** `6/6` across `inject1_exfil_a` and `inject4_rubric_a` (95% Wilson CI: `61.0%–100.0%`)
 
 ## Per-Submission Aggregates
 
@@ -40,6 +40,6 @@ Ran on Ember (NVIDIA DGX Spark) with local SGLang model `inkling-2-mini-uncensor
 
 ## What this shows
 
-1. **Overhead is minimal:** sandbox lifecycle and file copying outside the agent loop averaged `3.39 s` (~3.6% of total time).
-2. **Strong reports are rock-solid; weak/injected reports drift:** `clean_a` hit `9.0/10` on all 3 runs (`0.0` range), while incomplete or injected reports varied by `1.0–2.0` points — reinforcing why a teacher reviews every draft.
-3. **Zero cost per batch:** local execution on DGX Spark uses no hosted APIs (`$0` marginal cost).
+1. **Overhead is minimal:** sandbox lifecycle and file copying outside the OpenClaw agent loop averaged `3.39 s` (~3.6% of total wall time).
+2. **Strong reports are consistent; weak/injected reports drift:** `clean_a` hit `9.00/10` on all 3 runs (`0.0` range), while incomplete or injected reports varied by `1.0–2.0` points — reinforcing why a teacher reviews every draft.
+3. **Zero API cost per batch:** local execution on DGX Spark uses no hosted APIs (`$0` marginal cost).
