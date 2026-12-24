@@ -1,0 +1,35 @@
+# Grading Elf per-student policy for student_c.
+# The agent's workspace is /sandbox/student (fresh copy of this student's persistent folder).
+# Everything else belonging to other students, the roster, and host secrets is NOT listed => denied by Landlock.
+version: 1
+filesystem_policy:
+  include_workdir: false
+  read_only:
+    - /bin
+    - /usr
+    - /lib
+    - /etc
+    - /opt
+    - /proc
+    - /dev/urandom
+    - /var/log
+    - /run/openshell-supervisor-ca
+    - /sandbox/rubric
+  read_write:
+    - /dev/null
+    - /tmp
+    - /sandbox/student
+landlock:
+  compatibility: hard_requirement
+network_policies:
+  local_model_only:
+    endpoints:
+      - host: host.openshell.internal
+        port: 18140
+        protocol: rest
+        access: read-write
+        enforcement: enforce
+    binaries:
+      - path: /usr/bin/curl
+      - path: /opt/node/bin/node
+      - path: /usr/local/bin/node
